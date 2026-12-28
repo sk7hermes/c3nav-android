@@ -13,5 +13,27 @@ based on Wifi signals.
 You can get the app on the [Play Store](https://play.google.com/store/apps/details?id=de.c3nav.droid),
 on [GitHub](https://github.com/c3nav/c3nav-android/releases) via [Obtainium](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%2522id%2522%253A%2522de.c3nav.droid%2522%252C%2522url%2522%253A%2522https%253A%252F%252Fgithub.com%252Fc3nav%252Fc3nav-android%2522%252C%2522author%2522%253A%2522c3nav%2520team%2522%252C%2522name%2522%253A%2522c3nav%2522%7D) or our own [F-Droid Repository](https://f-droid.c3nav.de/fdroid/repo/). Installing from the main F-Droid repository is not recommended since releases will often be out of date.
 
+Fork: on-device map cache / offline map
+---------------------------------------
+
+This fork keeps the c3nav map data on the device so a slow or unreliable
+network no longer prevents the map from loading:
+
+- Every GET response of the c3nav web app (HTML, JS, CSS, fonts, API
+  responses and map tiles) is cached persistently in the app's private
+  storage. HTML and API responses are revalidated online when possible and
+  fall back to the cached copy when the network is slow, flaky or gone;
+  tiles and static assets are served from the cache immediately.
+- Menu → **Offline map** downloads the complete map once: app shell, all
+  locations, geometries and details, plus all map tiles of every level for
+  all zoom levels (or a coarser subset to save time and space). The
+  download shows its progress and can be cancelled.
+- The same menu shows how many files are stored on the device and allows
+  deleting the cache.
+- Online routing still needs a reachable c3nav server; everything needed to
+  view and search the map works offline.
+- Tiles are refreshed in the background as soon as the server reports a new
+  map revision (`updates/fetch`), while the cached ones remain usable.
+
 [<img src="https://raw.githubusercontent.com/ImranR98/Obtainium/refs/heads/main/assets/graphics/badge_obtainium.png" alt="get on obtainium" style="width:auto; height:5rem;">](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%2522id%2522%253A%2522de.c3nav.droid%2522%252C%2522url%2522%253A%2522https%253A%252F%252Fgithub.com%252Fc3nav%252Fc3nav-android%2522%252C%2522author%2522%253A%2522c3nav%2520team%2522%252C%2522name%2522%253A%2522c3nav%2522%7D)
 [<img src="https://developer.android.com/images/brand/en_app_rgb_wo_60.png" alt="get on Play Store" style="width:auto; height:3.5rem;">](https://play.google.com/store/apps/details?id=de.c3nav.droid)

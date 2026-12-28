@@ -75,11 +75,13 @@ import android.webkit.JsResult;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 import android.widget.VideoView;
@@ -181,6 +183,47 @@ public class MainActivity extends AppCompatActivity
     protected Uri instanceBaseUrl;
 
     protected BeaconManager beaconManager;
+
+    private MapCache mapCache;
+    private OfflineCacheHandler offlineCacheHandler;
+    private OfflineMapDownloader offlineMapDownloader;
+    private AlertDialog offlineProgressDialog;
+    private TextView offlineProgressText;
+    private ProgressBar offlineProgressBar;
+
+    private final OfflineMapDownloader.Listener offlineDownloadListener = new OfflineMapDownloader.Listener() {
+        @Override
+        public void onProgress(final OfflineMapDownloader.Progress p) {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    updateOfflineProgressDialog(p);
+                }
+            });
+        }
+
+        @Override
+        public void onFinished(final boolean success, final boolean cancelled, final String message) {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    dismissOfflineProgressDialog();
+                    if (cancelled) {
+                        Toast.makeText(MainActivity.this, R.string.offline_map_cancelled, Toast.LENGTH_SHORT).show();
+                    } else if (success) {
+                        MapCache.Stats stats = mapCache.stats();
+                        Toast.makeText(MainActivity.this,
+                                getString(R.string.offline_map_done, stats.count, formatBytes(stats.bytes)),
+                                Toast.LENGTH_LONG).show();
+                    } else {
+                        Toast.makeText(MainActivity.this,
+                                getString(R.string.offline_map_failed, String.valueOf(message)),
+                                Toast.LENGTH_LONG).show();
+                    }
+                }
+            });
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -307,6 +350,9 @@ public class MainActivity extends AppCompatActivity
                             uri = MainActivity.this.instanceBaseUrl.buildUpon().encodedPath("/about/").build();
                             MainActivity.this.evaluateJavascript("window.openInModal ? openInModal('" + uri.toString() + "') : window.location='" + uri.toString() + "';");
                             return true;
+                        } else if (itemId == R.id.offlineMapLink) {
+                            showOfflineMapDialog();
+                            return true;
                         } else if (itemId == R.id.settingsButton) {
                             Intent settingsIntent = new Intent(MainActivity.this, SettingsActivity.class);
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
@@ -401,6 +447,13 @@ public class MainActivity extends AppCompatActivity
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                WebResourceResponse cached = offlineCacheHandler.intercept(request);
+                if (cached != null) return cached;
+                return super.shouldInterceptRequest(view, request);
+            }
+
+            @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
                 swipeLayout.setRefreshing(false);
@@ -490,6 +543,14 @@ public class MainActivity extends AppCompatActivity
         cachedUserPermissions = new CachedUserPermissions();
         updateDynamicShortcuts();
 
+        mapCache = new MapCache(this);
+        offlineCacheHandler = new OfflineCacheHandler(this, instanceBaseUrl.toString(), mapCache);
+        offlineMapDownloader = new OfflineMapDownloader(this, offlineCacheHandler);
+        if (offlineMapDownloader.isRunning()) {
+            offlineMapDownloader.setListener(offlineDownloadListener);
+            showOfflineProgressDialog();
+        }
+
         String url_to_call = instanceBaseUrl.toString();
         Uri data = intent.getData();
 
@@ -559,6 +620,187 @@ public class MainActivity extends AppCompatActivity
                 recreate();
             }
         }
+    }
+
+    private static String formatBytes(long bytes) {
+        if (bytes < 1024) return bytes + " B";
+        if (bytes < 1024 * 1024) return String.format(Locale.US, "%.0f KB", bytes / 1024.0);
+        return String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0));
+    }
+
+    private void showOfflineMapDialog() {
+        if (offlineMapDownloader.isRunning()) {
+            offlineMapDownloader.setListener(offlineDownloadListener);
+            showOfflineProgressDialog();
+            return;
+        }
+        final MapCache.Stats stats = mapCache.stats();
+        long downloadedAt = sharedPrefs.getLong(OfflineMapDownloader.PREF_DOWNLOADED_AT, 0);
+        String message;
+        if (stats.count == 0) {
+            message = getString(R.string.offline_map_empty);
+        } else {
+            String date = "-";
+            if (downloadedAt > 0) {
+                java.util.Date d = new java.util.Date(downloadedAt);
+                date = android.text.format.DateFormat.getMediumDateFormat(this).format(d)
+                        + " " + android.text.format.DateFormat.getTimeFormat(this).format(d);
+            }
+            message = getString(R.string.offline_map_status, stats.count, formatBytes(stats.bytes), date);
+        }
+        AlertDialog.Builder builder = new AlertDialog.Builder(this);
+        builder.setTitle(R.string.offline_map);
+        builder.setMessage(message);
+        builder.setPositiveButton(stats.count > 0 ? R.string.offline_map_update : R.string.offline_map_download,
+                new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        showOfflineDetailDialog();
+                    }
+                });
+        if (stats.count > 0) {
+            builder.setNeutralButton(R.string.offline_map_delete, new DialogInterface.OnClickListener() {
+                @Override
+                public void onClick(DialogInterface dialog, int which) {
+                    confirmDeleteOfflineMap();
+                }
+            });
+        }
+        builder.setNegativeButton(R.string.offline_map_close, null);
+        builder.show();
+    }
+
+    private void showOfflineDetailDialog() {
+        final int[] zooms = {
+                OfflineMapDownloader.MAX_ZOOM_OVERVIEW,
+                OfflineMapDownloader.MAX_ZOOM_STANDARD,
+                OfflineMapDownloader.MAX_ZOOM_FULL
+        };
+        final int[] selected = {2};
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.offline_map_detail_title)
+                .setSingleChoiceItems(new String[]{
+                        getString(R.string.offline_map_detail_overview),
+                        getString(R.string.offline_map_detail_standard),
+                        getString(R.string.offline_map_detail_full)
+                }, selected[0], new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        selected[0] = which;
+                    }
+                })
+                .setPositiveButton(R.string.offline_map_download, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        startOfflineDownload(zooms[selected[0]]);
+                    }
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    private void startOfflineDownload(int maxZoom) {
+        offlineMapDownloader.setListener(offlineDownloadListener);
+        showOfflineProgressDialog();
+        offlineMapDownloader.start(maxZoom);
+    }
+
+    private void showOfflineProgressDialog() {
+        if (offlineProgressDialog != null && offlineProgressDialog.isShowing()) return;
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) (16 * getResources().getDisplayMetrics().density);
+        layout.setPadding(pad, pad, pad, pad);
+        offlineProgressText = new TextView(this);
+        offlineProgressText.setText(R.string.offline_map_progress_start);
+        layout.addView(offlineProgressText);
+        offlineProgressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        offlineProgressBar.setIndeterminate(true);
+        layout.addView(offlineProgressBar);
+        offlineProgressDialog = new AlertDialog.Builder(this)
+                .setTitle(R.string.offline_map_progress_title)
+                .setView(layout)
+                .setNegativeButton(android.R.string.cancel, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        offlineMapDownloader.cancel();
+                    }
+                })
+                .setOnCancelListener(new DialogInterface.OnCancelListener() {
+                    @Override
+                    public void onCancel(DialogInterface dialog) {
+                        offlineMapDownloader.cancel();
+                    }
+                })
+                .create();
+        offlineProgressDialog.show();
+    }
+
+    private void updateOfflineProgressDialog(OfflineMapDownloader.Progress p) {
+        if (offlineProgressDialog == null || !offlineProgressDialog.isShowing()) {
+            showOfflineProgressDialog();
+        }
+        if (offlineProgressText != null) {
+            String text;
+            if (p.indeterminate || p.total <= 0) {
+                text = getString(R.string.offline_map_progress_phase, p.phase);
+            } else {
+                text = getString(R.string.offline_map_progress_count, p.phase, p.done, p.total, formatBytes(p.bytes));
+            }
+            offlineProgressText.setText(text);
+        }
+        if (offlineProgressBar != null) {
+            if (p.indeterminate || p.total <= 0) {
+                offlineProgressBar.setIndeterminate(true);
+            } else {
+                offlineProgressBar.setIndeterminate(false);
+                offlineProgressBar.setMax(p.total);
+                offlineProgressBar.setProgress(Math.min(p.done, p.total));
+            }
+        }
+    }
+
+    private void dismissOfflineProgressDialog() {
+        if (offlineProgressDialog != null) {
+            try {
+                offlineProgressDialog.dismiss();
+            } catch (Exception ignored) {
+            }
+            offlineProgressDialog = null;
+            offlineProgressText = null;
+            offlineProgressBar = null;
+        }
+    }
+
+    private void confirmDeleteOfflineMap() {
+        final MapCache.Stats stats = mapCache.stats();
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.offline_map_delete)
+                .setMessage(getString(R.string.offline_map_delete_confirm, stats.count, formatBytes(stats.bytes)))
+                .setPositiveButton(R.string.offline_map_delete, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        new Thread(new Runnable() {
+                            @Override
+                            public void run() {
+                                mapCache.clear();
+                                sharedPrefs.edit()
+                                        .remove(OfflineMapDownloader.PREF_DOWNLOADED_AT)
+                                        .remove(OfflineMapDownloader.PREF_MAX_ZOOM)
+                                        .remove(OfflineMapDownloader.PREF_THEME)
+                                        .apply();
+                                runOnUiThread(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        Toast.makeText(MainActivity.this, R.string.offline_map_deleted, Toast.LENGTH_SHORT).show();
+                                    }
+                                });
+                            }
+                        }).start();
+                    }
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
     }
 
     protected void showSplash() {

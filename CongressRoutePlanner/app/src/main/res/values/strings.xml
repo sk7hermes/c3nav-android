@@ -45,4 +45,24 @@
     <string name="wifi_locating_disabled_message">WiFi location is disabled in settings, you have activate it to use this feature.</string>
     <string name="wifi_locating_disabled_ok">Settings</string>
     <string name="wifi_locating_disabled_cancel">Cancel</string>
+    <string name="offline_map">Offline map</string>
+    <string name="offline_map_empty">No map data is saved on this device yet.\n\nDownload the map once while you have a good connection. After that c3nav loads the map from the device, even when the network is slow or gone. Everything you view is kept automatically as well.</string>
+    <string name="offline_map_status">%1$d files · %2$s on this device\nLast full download: %3$s</string>
+    <string name="offline_map_download">Download</string>
+    <string name="offline_map_update">Update</string>
+    <string name="offline_map_delete">Delete</string>
+    <string name="offline_map_close">Close</string>
+    <string name="offline_map_detail_title">How much should be downloaded?</string>
+    <string name="offline_map_detail_overview">Overview – whole map, coarse zoom levels</string>
+    <string name="offline_map_detail_standard">Standard – whole map, medium zoom levels</string>
+    <string name="offline_map_detail_full">Complete – whole map, all zoom levels</string>
+    <string name="offline_map_progress_title">Downloading offline map</string>
+    <string name="offline_map_progress_start">Preparing…</string>
+    <string name="offline_map_progress_phase">%1$s…</string>
+    <string name="offline_map_progress_count">%1$s… %2$d / %3$d (%4$s)</string>
+    <string name="offline_map_done">Offline map saved: %1$d files, %2$s</string>
+    <string name="offline_map_cancelled">Download cancelled</string>
+    <string name="offline_map_failed">Download failed: %1$s</string>
+    <string name="offline_map_delete_confirm">Delete %1$d files (%2$s) from this device?</string>
+    <string name="offline_map_deleted">Offline map deleted</string>
 </resources>
