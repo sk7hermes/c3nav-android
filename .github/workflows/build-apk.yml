@@ -1,0 +1,60 @@
+name: Build APK
+
+on:
+  push:
+    branches: [ master ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install platform and build tools
+        run: |
+          sdkmanager --install "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Decode signing keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: echo "$KEYSTORE_B64" | base64 -d > c3nav.keystore
+
+      - name: Build release APK
+        working-directory: CongressRoutePlanner
+        env:
+          KSTOREPWD: ${{ secrets.KSTOREPWD }}
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: c3nav-offline-apk
+          path: CongressRoutePlanner/app/build/outputs/apk/release/*.apk
+
+      - name: Publish / update release with APK
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: offline-map-build
+          name: c3nav offline map build
+          body: |
+            Fork build with persistent on-device map cache and full offline map download.
+
+            Install: download the APK and open it on the phone (allow install from unknown sources / Play Protect "Install anyway").
+          files: CongressRoutePlanner/app/build/outputs/apk/release/*.apk
